@@ -15,7 +15,7 @@ int _syscall(struct krnl_t *k, uint32_t pid, uint32_t num, struct sc_regs *regs)
     return -1;
 }
 int __real_pte_set_fpn(struct mm_struct *, addr_t, addr_t, struct pcb_t *);
-int __real_MEMPHY_release_zeroed_frame(struct memphy_struct *, addr_t);
+int __real_MEMPHY_free_frame_zeroed(struct memphy_struct *, addr_t, int);
 
 int __wrap_pte_set_fpn(struct mm_struct *mm, addr_t pgn, addr_t fpn, struct pcb_t *p)
 {
@@ -27,9 +27,9 @@ int __wrap_pte_set_fpn(struct mm_struct *mm, addr_t pgn, addr_t fpn, struct pcb_
     return result;
 }
 
-int __wrap_MEMPHY_release_zeroed_frame(struct memphy_struct *mp, addr_t fpn)
+int __wrap_MEMPHY_free_frame_zeroed(struct memphy_struct *mp, addr_t fpn, int pagesz)
 {
-    int result = __real_MEMPHY_release_zeroed_frame(mp, fpn);
+    int result = __real_MEMPHY_free_frame_zeroed(mp, fpn, pagesz);
     if (reuse_released && mp == ram && result == 0) {
         addr_t new_owner;
         reuse_released = 0;

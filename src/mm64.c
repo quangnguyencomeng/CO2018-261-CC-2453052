@@ -516,6 +516,95 @@ int init_mm(struct mm_struct *mm, struct pcb_t *caller)
   return 0;
 }
 
+static int collect_reclaim_frames_locked(struct krnl_t *krnl, addr_t *table,
+                                         unsigned int levels,
+                                         struct framephy_struct **ram_list,
+                                         struct framephy_struct **swp_list)
+{
+  for (unsigned int i = 0; i < PAGE_TABLE_ENTRIES; ++i)
+  {
+    addr_t pte = table[i];
+    if (pte == 0)
+      continue;
+
+    if (levels > 1)
+    {
+      if (collect_reclaim_frames_locked(krnl, (addr_t *)(uintptr_t)pte,
+                                        levels - 1, ram_list, swp_list) != 0)
+        return -1;
+      continue;
+    }
+
+    struct memphy_struct *device = NULL;
+    struct framephy_struct **target_list = NULL;
+    addr_t fpn = 0;
+
+    if (PAGING_PAGE_PRESENT(pte))
+    {
+      device = krnl->mram;
+      target_list = ram_list;
+      fpn = PAGING_FPN(pte);
+    }
+    else if (pte & PAGING_PTE_SWAPPED_MASK)
+    {
+      if (PAGING_PTE_SWPTYP(pte) != krnl->active_mswp_id)
+        return -1;
+      device = krnl->active_mswp;
+      target_list = swp_list;
+      fpn = PAGING_SWP(pte);
+    }
+    else
+    {
+      continue;
+    }
+
+    if (device == NULL || device->maxsz < PAGING64_PAGESZ ||
+        fpn >= (addr_t)device->maxsz / PAGING64_PAGESZ)
+      return -1;
+
+    struct framephy_struct *node = calloc(1, sizeof(*node));
+    if (node == NULL)
+      return -1;
+
+    node->fpn = fpn;
+    node->fp_next = *target_list;
+    *target_list = node;
+    table[i] = 0;
+  }
+
+  return 0;
+}
+
+/*
+ * Reclaim all resident RAM frames and swapped frames owned by @mm safely:
+ * walks page tables under page_table_lock, then returns frames under memphy_lock
+ * without nesting the two locks.
+ */
+int mm64_reclaim_frames(struct mm_struct *mm, struct krnl_t *krnl)
+{
+  if (mm == NULL || krnl == NULL)
+    return -1;
+
+  struct framephy_struct *ram_frames = NULL;
+  struct framephy_struct *swp_frames = NULL;
+  int ret = 0;
+
+  pthread_mutex_lock(&page_table_lock);
+  if (mm->pgd != NULL)
+  {
+    ret = collect_reclaim_frames_locked(krnl, mm->pgd, PAGE_TABLE_LEVELS,
+                                        &ram_frames, &swp_frames);
+  }
+  pthread_mutex_unlock(&page_table_lock);
+
+  if (ram_frames != NULL && krnl->mram != NULL)
+    MEMPHY_put_freefp_list(krnl->mram, ram_frames);
+  if (swp_frames != NULL && krnl->active_mswp != NULL)
+    MEMPHY_put_freefp_list(krnl->active_mswp, swp_frames);
+
+  return ret;
+}
+
 /* Call after reclaiming RAM/swap frames and draining users of this mm. */
 void destroy_mm(struct mm_struct *mm)
 {

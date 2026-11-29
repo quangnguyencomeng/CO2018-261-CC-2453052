@@ -54,6 +54,45 @@ int __sys_memmap(struct krnl_t *krnl, uint32_t pid, struct sc_regs *regs)
          return -1;
       ret = __mm_swap_page(caller, regs->a2, regs->a3);
       break;
+   case SYSMEM_SWP_IN_OP:
+      if (caller == NULL || krnl->active_mswp == NULL || krnl->mram == NULL)
+         return -1;
+      ret = __swap_cp_page(krnl->active_mswp, regs->a2, krnl->mram, regs->a3);
+      break;
+   case SYSMEM_GET_FREEFP_RAM:
+   {
+      addr_t fpn = 0;
+      if (caller == NULL || krnl->mram == NULL)
+         return -1;
+      ret = MEMPHY_get_freefp(krnl->mram, &fpn);
+      if (ret == 0)
+         regs->a2 = fpn;
+      break;
+   }
+   case SYSMEM_PUT_FREEFP_RAM:
+      if (caller == NULL || krnl->mram == NULL)
+         return -1;
+#ifdef MM64
+      ret = MEMPHY_free_frame_zeroed(krnl->mram, regs->a2, PAGING64_PAGESZ);
+#else
+      ret = MEMPHY_free_frame_zeroed(krnl->mram, regs->a2, PAGING_PAGESZ);
+#endif
+      break;
+   case SYSMEM_GET_FREEFP_SWP:
+   {
+      addr_t fpn = 0;
+      if (caller == NULL || krnl->active_mswp == NULL)
+         return -1;
+      ret = MEMPHY_get_freefp(krnl->active_mswp, &fpn);
+      if (ret == 0)
+         regs->a2 = fpn;
+      break;
+   }
+   case SYSMEM_PUT_FREEFP_SWP:
+      if (caller == NULL || krnl->active_mswp == NULL)
+         return -1;
+      ret = MEMPHY_put_freefp(krnl->active_mswp, regs->a2);
+      break;
    case SYSMEM_IO_READ:
       ret = MEMPHY_read(krnl->mram, regs->a2, &value);
       regs->a3 = (arg_t)(unsigned char)value;

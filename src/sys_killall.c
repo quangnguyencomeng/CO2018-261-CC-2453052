@@ -30,7 +30,9 @@ static int killall_match_name(const struct pcb_t *proc, const char *target_name)
 }
 
 static void killall_scan_queue(struct queue_t *q, const char *proc_name,
-                               int remove_from_queue)
+                               int remove_from_queue,
+                               struct pcb_t **purged_out, int *purged_count,
+                               int purged_cap)
 {
    if (q == NULL || q->size <= 0)
       return;
@@ -42,7 +44,14 @@ static void killall_scan_queue(struct queue_t *q, const char *proc_name,
          if (proc->code != NULL)
             proc->pc = proc->code->size;
          if (remove_from_queue)
-            purgequeue(q, proc);
+         {
+            struct pcb_t *removed = purgequeue(q, proc);
+            if (removed != NULL && purged_out != NULL &&
+                purged_count != NULL && *purged_count < purged_cap)
+            {
+               purged_out[(*purged_count)++] = removed;
+            }
+         }
       }
    }
 }
@@ -84,15 +93,32 @@ int __sys_killall(struct krnl_t *krnl, uint32_t pid, struct sc_regs *regs)
    if (proc_name[0] == '\0')
       return 0;
 
+   struct pcb_t *purged[MAX_PRIO * MAX_QUEUE_SIZE];
+   int purged_count = 0;
+   const int purged_cap = (int)(sizeof(purged) / sizeof(purged[0]));
+
    scheduler_lock_queues();
-   killall_scan_queue(krnl->running_list, proc_name, 0);
+   killall_scan_queue(krnl->running_list, proc_name, 0, NULL, NULL, 0);
 #ifdef MLQ_SCHED
    if (krnl->mlq_ready_queue != NULL)
       for (int prio = 0; prio < MAX_PRIO; prio++)
-         killall_scan_queue(&krnl->mlq_ready_queue[prio], proc_name, 1);
+         killall_scan_queue(&krnl->mlq_ready_queue[prio], proc_name, 1,
+                            purged, &purged_count, purged_cap);
 #endif
-   killall_scan_queue(krnl->ready_queue, proc_name, 1);
+   killall_scan_queue(krnl->ready_queue, proc_name, 1,
+                      purged, &purged_count, purged_cap);
    scheduler_unlock_queues();
+
+#if defined(MM_PAGING) && defined(MM64)
+   for (int p = 0; p < purged_count; p++)
+   {
+      if (purged[p] != NULL && purged[p]->mm != NULL)
+      {
+         mm64_reclaim_frames(purged[p]->mm, krnl);
+         destroy_mm(purged[p]->mm);
+      }
+   }
+#endif
 
    return 0;
 }

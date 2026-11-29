@@ -28,6 +28,11 @@ typedef int memory_bank_t;
 // Invalid memory bank handle
 #define MEMORY_BANK_INVALID (-1)
 
+// Callback types for thread-safe OS physical memory byte operations
+typedef int (*sysbus_read_byte_fn)(void *ctx, uint64_t addr, uint8_t *val);
+typedef int (*sysbus_write_byte_fn)(void *ctx, uint64_t addr, uint8_t val);
+typedef void (*sysbus_dma_done_fn)(void);
+
 // Initialize a memory bank with given size in bytes
 memory_bank_t memory_bank_init(size_t size_bytes);
 
@@ -43,6 +48,22 @@ size_t memory_bank_get_size(void);
 // Check if memory bank is initialized
 int memory_bank_is_available(void);
 
+// Bind/unbind OS physical RAM (mram) to the system bus
+void sysbus_bind_os_ram(uint8_t *storage, size_t size, void *ctx,
+                        sysbus_read_byte_fn read_fn,
+                        sysbus_write_byte_fn write_fn);
+void sysbus_unbind_os_ram(void);
+int sysbus_has_os_ram(void);
+void *sysbus_os_ram_get_ptr(uint64_t offset);
+size_t sysbus_os_ram_get_size(void);
+
+// Constrain 32-bit DPI bus writes to the exact [dst_offset, dst_offset + length) window
+void sysbus_set_xfer_bounds(uint64_t dst_offset, uint64_t length);
+void sysbus_clear_xfer_bounds(void);
+
+// Register interrupt/completion hook invoked by dma_done_callback()
+void sysbus_set_dma_done_hook(sysbus_dma_done_fn hook);
+
 // DPI Callback: Called from RTL when DMA read access
 int dpi_bank_read32_legacy(long long offset);
 
@@ -51,6 +72,7 @@ int dpi_bank_write32_legacy(long long offset, int value);
 
 // DPI Callback: Called from RTL when DMA transfer completes
 void dma_done_callback(void);
+
 #ifdef __cplusplus
 }
 #endif
