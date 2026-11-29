@@ -12,6 +12,8 @@
 #define OSMM_H
 
 #include <stdint.h>
+#include <inttypes.h>
+#include "os-cfg.h"
 
 #define MM_PAGING
 #define PAGING_MAX_MMSWP 4 /* max number of supported swapped space */
@@ -37,10 +39,10 @@ typedef ADDR_TYPE addr_t;
  *            based on the address mode
  */
 #ifdef MM64
-#define FORMAT_ADDR "%lu"
+#define FORMAT_ADDR "%" PRIu64
 #define FORMATX_ADDR "%16p"
 #else
-#define FORMAT_ADDR "%d"
+#define FORMAT_ADDR "%" PRIu32
 #define FORMATX_ADDR "%08x"
 #endif
 
@@ -106,6 +108,8 @@ struct mm_struct {
    addr_t *pud;
    addr_t *pmd;
    addr_t *pt;
+   uint64_t page_table_bytes;
+   uint64_t pte_lookup_reads;
 #else
    uint32_t *pgd;
 #endif

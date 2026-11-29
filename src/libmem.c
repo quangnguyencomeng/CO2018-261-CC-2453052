@@ -595,23 +595,16 @@ addr_t __kmalloc(struct pcb_t *caller, int vmaid, int rgid, addr_t size, addr_t 
   if (start < kernel_start || start % PAGING64_PAGESZ != 0 || span > (addr_t)-1 - start)
     goto out;
 
-  unsigned char *available = calloc((size_t)frame_count, sizeof *available);
-  if (available == NULL)
-    goto out;
-
-  for (struct framephy_struct *node = ram->free_fp_list; node != NULL; node = node->fp_next)
-    if (node->fpn < frame_count)
-      available[node->fpn] = 1;
-
   addr_t pages = span / PAGING64_PAGESZ;
-  addr_t run = 0, fpn = 0;
-  for (; fpn < frame_count && run < pages; fpn++)
-    run = available[fpn] ? run + 1 : 0;
-  free(available);
-  if (run < pages)
+  addr_t first_fpn;
+  struct framephy_struct *reserved = NULL;
+  if (MEMPHY_get_contiguous_frames(ram, pages, &first_fpn, &reserved) != 0)
     goto out;
-
-  addr_t first_fpn = fpn - pages;
+  if (first_fpn >= frame_count || pages > frame_count - first_fpn)
+  {
+    MEMPHY_put_freefp_list(ram, reserved);
+    goto out;
+  }
   addr_t pgn = start >> PAGING64_ADDR_PT_SHIFT;
   addr_t mapped = 0;
   for (; mapped < pages; mapped++)
@@ -623,20 +616,15 @@ addr_t __kmalloc(struct pcb_t *caller, int vmaid, int rgid, addr_t size, addr_t 
   {
     while (mapped > 0)
       pte_set_entry(mm, pgn + --mapped, 0, caller);
+    MEMPHY_put_freefp_list(ram, reserved);
     goto out;
   }
 
-  struct framephy_struct **link = &ram->free_fp_list;
-  while (*link != NULL)
+  while (reserved != NULL)
   {
-    struct framephy_struct *node = *link;
-    if (first_fpn <= node->fpn && node->fpn < first_fpn + pages)
-    {
-      *link = node->fp_next;
-      free(node);
-    }
-    else
-      link = &node->fp_next;
+    struct framephy_struct *next = reserved->fp_next;
+    free(reserved);
+    reserved = next;
   }
 
   memset(ram->storage + first_fpn * PAGING64_PAGESZ, 0, (size_t)span);
@@ -837,12 +825,11 @@ static int free_kernel_region(struct pcb_t *caller, struct vm_rg_struct *region)
     if (!PAGING_PAGE_PRESENT(pte) || fpn >= (addr_t)ram->maxsz / PAGING64_PAGESZ ||
         pte_set_entry(mm, pgn, 0, caller) != 0)
       return -1;
-    if (MEMPHY_put_freefp(ram, fpn) != 0)
+    if (MEMPHY_release_zeroed_frame(ram, fpn) != 0)
     {
       pte_set_entry(mm, pgn, pte, caller);
       return -1;
     }
-    memset(ram->storage + fpn * PAGING64_PAGESZ, 0, PAGING64_PAGESZ);
   }
   *region = (struct vm_rg_struct){0};
   return 0;
@@ -881,11 +868,13 @@ static int free_page_frames(struct krnl_t *krnl, addr_t *table, int levels)
       continue;
 
     if (device == NULL || device->maxsz < PAGING64_PAGESZ ||
-        fpn >= (addr_t)device->maxsz / PAGING64_PAGESZ ||
-        MEMPHY_put_freefp(device, fpn) != 0)
+        fpn >= (addr_t)device->maxsz / PAGING64_PAGESZ)
       return -1;
-    if (device == krnl->mram && device->storage != NULL)
-      memset(device->storage + fpn * PAGING64_PAGESZ, 0, PAGING64_PAGESZ);
+    int released = device == krnl->mram
+                     ? MEMPHY_release_zeroed_frame(device, fpn)
+                     : MEMPHY_put_freefp(device, fpn);
+    if (released != 0)
+      return -1;
     table[i] = 0;
   }
   return 0;
