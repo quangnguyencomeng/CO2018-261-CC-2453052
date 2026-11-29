@@ -3,6 +3,7 @@
 
 /* Define structs and routine could be used by every source files */
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -41,9 +42,9 @@ typedef ARG_TYPE arg_t;
  *            based on the address mode
  */
 #ifdef MM64
-#define FORMAT_ARG "%lu"
+#define FORMAT_ARG "%" SCNu64
 #else
-#define FORMAT_ARG "%u"
+#define FORMAT_ARG "%" SCNu32
 #endif
 
 

@@ -276,6 +276,113 @@ int MEMPHY_put_freefp(struct memphy_struct *mp, addr_t fpn)
 }
 
 /*
+ *  MEMPHY_get_contiguous_freefp - reserve req_pgnum consecutive physical frames
+ *  atomically under memphy_lock and zero their storage.
+ */
+int MEMPHY_get_contiguous_freefp(struct memphy_struct *mp, int req_pgnum,
+                                 addr_t max_fpn, addr_t *first_fpn)
+{
+   if (mp == NULL || first_fpn == NULL || req_pgnum <= 0)
+      return -1;
+
+#ifdef MM64
+   const int pagesz = PAGING64_PAGESZ;
+#else
+   const int pagesz = PAGING_PAGESZ;
+#endif
+   if (mp->maxsz < pagesz)
+      return -1;
+
+   pthread_mutex_lock(&memphy_lock);
+   addr_t frame_count = (addr_t)mp->maxsz / (addr_t)pagesz;
+   if (frame_count > max_fpn)
+      frame_count = max_fpn;
+   if ((addr_t)req_pgnum > frame_count)
+   {
+      pthread_mutex_unlock(&memphy_lock);
+      return -1;
+   }
+
+   unsigned char *available = (unsigned char *)calloc((size_t)frame_count, 1);
+   if (available == NULL)
+   {
+      pthread_mutex_unlock(&memphy_lock);
+      return -1;
+   }
+
+   for (struct framephy_struct *node = mp->free_fp_list; node != NULL; node = node->fp_next)
+   {
+      if (node->fpn < frame_count)
+         available[node->fpn] = 1;
+   }
+
+   addr_t run = 0;
+   addr_t fpn = 0;
+   for (; fpn < frame_count && run < (addr_t)req_pgnum; fpn++)
+      run = available[fpn] ? (run + 1) : 0;
+
+   free(available);
+   if (run < (addr_t)req_pgnum)
+   {
+      pthread_mutex_unlock(&memphy_lock);
+      return -1;
+   }
+
+   addr_t start_fpn = fpn - (addr_t)req_pgnum;
+   struct framephy_struct **link = &mp->free_fp_list;
+   while (*link != NULL)
+   {
+      struct framephy_struct *node = *link;
+      if (start_fpn <= node->fpn && node->fpn < start_fpn + (addr_t)req_pgnum)
+      {
+         *link = node->fp_next;
+         free(node);
+      }
+      else
+      {
+         link = &node->fp_next;
+      }
+   }
+
+   if (mp->storage != NULL)
+   {
+      memset(mp->storage + start_fpn * (addr_t)pagesz, 0,
+             (size_t)req_pgnum * (size_t)pagesz);
+   }
+
+   *first_fpn = start_fpn;
+   pthread_mutex_unlock(&memphy_lock);
+   return 0;
+}
+
+/*
+ *  MEMPHY_free_frame_zeroed - zero a physical frame's storage and return it
+ *  to free_fp_list atomically under memphy_lock.
+ */
+int MEMPHY_free_frame_zeroed(struct memphy_struct *mp, addr_t fpn, int pagesz)
+{
+   if (mp == NULL || pagesz <= 0 || mp->maxsz < pagesz ||
+       fpn >= (addr_t)mp->maxsz / (addr_t)pagesz)
+      return -1;
+
+   struct framephy_struct *newnode =
+       (struct framephy_struct *)malloc(sizeof(struct framephy_struct));
+   if (newnode == NULL)
+      return -1;
+
+   pthread_mutex_lock(&memphy_lock);
+   if (mp->storage != NULL)
+      memset(mp->storage + fpn * (addr_t)pagesz, 0, (size_t)pagesz);
+   newnode->fpn = fpn;
+   newnode->owner = NULL;
+   newnode->fp_next = mp->free_fp_list;
+   mp->free_fp_list = newnode;
+   pthread_mutex_unlock(&memphy_lock);
+
+   return 0;
+}
+
+/*
  *  MEMPHY_put_freefp_list - return caller-owned frame nodes directly to
  *  free_fp_list under memphy_lock without allocating memory.
  *  @mp: memphy struct
@@ -288,10 +395,21 @@ int MEMPHY_put_freefp_list(struct memphy_struct *mp, struct framephy_struct *fra
    if (frames == NULL)
       return 0;
 
+#ifdef MM64
+   const int pagesz = PAGING64_PAGESZ;
+#else
+   const int pagesz = PAGING_PAGESZ;
+#endif
+
    pthread_mutex_lock(&memphy_lock);
    while (frames != NULL)
    {
       struct framephy_struct *next = frames->fp_next;
+      if (mp->storage != NULL && mp->maxsz >= pagesz &&
+          frames->fpn < (addr_t)mp->maxsz / (addr_t)pagesz)
+      {
+         memset(mp->storage + frames->fpn * (addr_t)pagesz, 0, (size_t)pagesz);
+      }
       frames->owner = NULL;
       frames->fp_next = mp->free_fp_list;
       mp->free_fp_list = frames;

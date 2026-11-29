@@ -148,6 +148,7 @@ int init_mm(struct mm_struct *mm, struct pcb_t *caller);
 #ifdef MM64
 /* Release physical frames first; wait for CPU/syscall/DMA references to finish. */
 void destroy_mm(struct mm_struct *mm);
+int mm64_reclaim_frames(struct mm_struct *mm, struct krnl_t *krnl);
 #endif
 
 /* VM prototypes */
@@ -173,7 +174,9 @@ struct vm_area_struct *get_vma_by_num(struct mm_struct *mm, int vmaid);
 
 /* MEM/PHY protypes */
 int MEMPHY_get_freefp(struct memphy_struct *mp, addr_t *fpn);
+int MEMPHY_get_contiguous_freefp(struct memphy_struct *mp, int req_pgnum, addr_t max_fpn, addr_t *first_fpn);
 int MEMPHY_put_freefp(struct memphy_struct *mp, addr_t fpn);
+int MEMPHY_free_frame_zeroed(struct memphy_struct *mp, addr_t fpn, int pagesz);
 int MEMPHY_put_freefp_list(struct memphy_struct *mp, struct framephy_struct *frames);
 int MEMPHY_read(struct memphy_struct * mp, addr_t addr, BYTE *value);
 int MEMPHY_write(struct memphy_struct * mp, addr_t addr, BYTE data);

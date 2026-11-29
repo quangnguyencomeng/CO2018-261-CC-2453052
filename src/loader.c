@@ -46,11 +46,15 @@ static enum ins_opcode_t get_opcode(char * opt) {
 
 struct pcb_t * load(const char * path) {
 	/* Create new PCB for the new process */
-	struct pcb_t * proc = (struct pcb_t * )malloc(sizeof(struct pcb_t));
+	struct pcb_t * proc = (struct pcb_t *)calloc(1, sizeof(struct pcb_t));
+	if (proc == NULL) {
+		fprintf(stderr, "Cannot allocate PCB for '%s'\n", path);
+		exit(1);
+	}
 	proc->pid = avail_pid;
 	avail_pid++;
 	proc->page_table =
-		(struct page_table_t*)malloc(sizeof(struct page_table_t));
+		(struct page_table_t *)calloc(1, sizeof(struct page_table_t));
 	proc->bp = PAGE_SIZE;
 	proc->pc = 0;
 
@@ -62,10 +66,11 @@ struct pcb_t * load(const char * path) {
 	}
 	snprintf(proc->path, sizeof(proc->path), "%s", path);
 	char opcode[32];
-	proc->code = (struct code_seg_t*)malloc(sizeof(struct code_seg_t));
+	proc->code = (struct code_seg_t *)calloc(1, sizeof(struct code_seg_t));
 	fscanf(file, "%u %u", &proc->priority, &proc->code->size);
-	proc->code->text = (struct inst_t*)malloc(
-		sizeof(struct inst_t) * proc->code->size
+	proc->code->text = (struct inst_t *)calloc(
+		proc->code->size > 0 ? proc->code->size : 1,
+		sizeof(struct inst_t)
 	);
 	uint32_t i = 0;
 	char buf[200];
@@ -111,9 +116,11 @@ struct pcb_t * load(const char * path) {
 			break;
 		default:
 			printf("Opcode: %s\n", opcode);
+			fclose(file);
 			exit(1);
 		}
 	}
+	fclose(file);
 	return proc;
 }
 

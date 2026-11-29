@@ -111,6 +111,35 @@ test-member3: $(OBJ) syscalltbl.lst $(OBJ)/member3_test
 $(OBJ)/member3_test: tests/member3_test.c src/queue.c src/sched.c src/mm64.c src/mm-memphy.c src/mm-vm.c src/sys_mem.c src/sys_killall.c src/sys_xxxhandler.c src/sys_listsyscall.c src/syscall.c src/libstd.c ${HEADER} $(OBJ)
 	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -pthread tests/member3_test.c src/queue.c src/sched.c src/mm64.c src/mm-memphy.c src/mm-vm.c src/sys_mem.c src/sys_killall.c src/sys_xxxhandler.c src/sys_listsyscall.c src/syscall.c src/libstd.c -o $@
 
+test-member4: $(OBJ) syscalltbl.lst $(OBJ)/member4_test
+	$(OBJ)/member4_test
+
+$(OBJ)/member4_test: tests/member4_test.c src/queue.c src/sched.c src/mm64.c src/mm-memphy.c src/mm-vm.c src/libmem.c src/sys_mem.c src/sys_killall.c src/sys_xxxhandler.c src/sys_listsyscall.c src/syscall.c src/libstd.c ${HEADER} $(OBJ)
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -pthread tests/member4_test.c src/queue.c src/sched.c src/mm64.c src/mm-memphy.c src/mm-vm.c src/libmem.c src/sys_mem.c src/sys_killall.c src/sys_xxxhandler.c src/sys_listsyscall.c src/syscall.c src/libstd.c -o $@
+
+test-member5: $(OBJ) syscalltbl.lst $(OBJ)/member5_test
+	$(OBJ)/member5_test
+
+$(OBJ)/dma_c_testbench_t5.o: src/dma_c_testbench.cpp ${HEADER} $(OBJ)
+	$(CXX) -iquote include $(CXXFLAGS) -Wall -Wextra -DDMA_MAIN=0 $< -o $@
+
+$(OBJ)/member5_test: tests/member5_test.c src/queue.c src/sched.c src/mm64.c src/mm-memphy.c src/mm-vm.c src/libmem.c src/sys_mem.c src/sys_killall.c src/sys_xxxhandler.c src/sys_listsyscall.c src/syscall.c src/libstd.c src/sysbus.c $(OBJ)/dma_c_testbench_t5.o ${HEADER} $(OBJ)
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c tests/member5_test.c -o $(OBJ)/t5_main.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/queue.c -o $(OBJ)/t5_queue.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sched.c -o $(OBJ)/t5_sched.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/mm64.c -o $(OBJ)/t5_mm64.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/mm-memphy.c -o $(OBJ)/t5_memphy.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/mm-vm.c -o $(OBJ)/t5_mmvm.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/libmem.c -o $(OBJ)/t5_libmem.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sys_mem.c -o $(OBJ)/t5_sysmem.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sys_killall.c -o $(OBJ)/t5_killall.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sys_xxxhandler.c -o $(OBJ)/t5_xxx.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sys_listsyscall.c -o $(OBJ)/t5_listsc.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/syscall.c -o $(OBJ)/t5_syscall.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/libstd.c -o $(OBJ)/t5_libstd.o
+	$(CC) $(INC) -I$(SRC) -std=gnu11 -Wall -Wextra -g -c src/sysbus.c -o $(OBJ)/t5_sysbus.o
+	$(CXX) -Wall -Wextra -g -pthread $(OBJ)/t5_main.o $(OBJ)/t5_queue.o $(OBJ)/t5_sched.o $(OBJ)/t5_mm64.o $(OBJ)/t5_memphy.o $(OBJ)/t5_mmvm.o $(OBJ)/t5_libmem.o $(OBJ)/t5_sysmem.o $(OBJ)/t5_killall.o $(OBJ)/t5_xxx.o $(OBJ)/t5_listsc.o $(OBJ)/t5_syscall.o $(OBJ)/t5_libstd.o $(OBJ)/t5_sysbus.o $(OBJ)/dma_c_testbench_t5.o -o $@
+
 # Compile DMA testbench with C 
 # define DMA_MAIN=1 in src/dma_c_testbench.cpp to enable main()
 dma: $(OBJ) $(VDMA_OBJ_FAST) $(VDMA_OBJ_SLOW) $(OBJ)/dpi_rtl.o $(OBJ)/sysbus.o $(OBJ)/dma_c_testbench_dma.o

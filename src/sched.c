@@ -106,6 +106,10 @@ struct pcb_t * get_mlq_proc(void) {
 	struct pcb_t * proc = NULL;
 
 	pthread_mutex_lock(&queue_lock);
+	if (running_list.size >= MAX_QUEUE_SIZE) {
+		pthread_mutex_unlock(&queue_lock);
+		return NULL;
+	}
 	for (int i = 0; i < MAX_PRIO; i++) {
 		if (slot[i] > 0 && !empty(&mlq_ready_queue[i])) {
 			proc = dequeue(&mlq_ready_queue[i]);
@@ -218,6 +222,10 @@ struct pcb_t * get_proc(void) {
 	struct pcb_t * proc = NULL;
 
 	pthread_mutex_lock(&queue_lock);
+	if (running_list.size >= MAX_QUEUE_SIZE) {
+		pthread_mutex_unlock(&queue_lock);
+		return NULL;
+	}
 	if (!empty(&ready_queue))
 		proc = dequeue(&ready_queue);
 	if (proc != NULL)
