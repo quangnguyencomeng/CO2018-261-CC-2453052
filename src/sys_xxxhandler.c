@@ -16,14 +16,16 @@
 /*
  * __sys_xxxhandler - Syscall 440 custom handler (per Section 1.6.3 of spec)
  */
-int __sys_xxxhandler(struct krnl_t *krnl, uint32_t pid, struct sc_regs *regs)
+int
+__sys_xxxhandler (struct krnl_t *krnl, uint32_t pid, struct sc_regs *regs)
 {
-   (void)krnl;
-   (void)pid;
+  (void) krnl;
+  (void) pid;
 
-   if (regs == NULL)
-      return -1;
+  if (regs == NULL)
+    return -1;
 
-   printf("The first system call parameter %" PRIu64 "\n", (uint64_t)regs->a1);
-   return 0;
+  printf ("The first system call parameter %" PRIu64 "\n",
+          (uint64_t) regs->a1);
+  return 0;
 }

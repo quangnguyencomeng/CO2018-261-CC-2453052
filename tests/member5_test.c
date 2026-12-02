@@ -294,6 +294,21 @@ static void test_cross_space_multipage_and_swapped_dma(void)
       assert(libread(&p1, 5, (addr_t)i, &v) == 0 && v == (uint32_t)(0x41 + i));
    }
 
+   /*
+    * 3) Multi-chunk DMA where chunk 0 (pgn=0) is resident in RAM and chunk 1
+    * (pgn=1) was naturally evicted to SWAP by FIFO replacement on line 288.
+    */
+   assert(PAGING_PAGE_PRESENT(pte_get_entry(&mm1, 0, &p1)) != 0);
+   assert(PAGING_PAGE_PRESENT(pte_get_entry(&mm1, 1, &p1)) == 0);
+   assert((pte_get_entry(&mm1, 1, &p1) & PAGING_PTE_SWAPPED_MASK) != 0);
+   assert(libwrite(&p1, 0, 3, 4999) == 0);
+   assert(libmem_dma_memcpy(&p1, 0, 2, 0, 5000) == 0);
+   assert(libmem_dma_memcpy(&p1, 2, 3, 0, 5000) == 0);
+   {
+      uint32_t tail_val = 0;
+      assert(libread(&p1, 3, 4999, &tail_val) == 0 && tail_val == (uint32_t)(0x41 + 9));
+   }
+
    assert(MEMPHY_put_freefp(&mram, held2) == 0);
    assert(MEMPHY_put_freefp(&mram, held3) == 0);
 
@@ -519,12 +534,126 @@ static void test_multicpu_concurrent_dma_and_mmu_stress(void)
    printf("[PASS] test_multicpu_concurrent_dma_and_mmu_stress\n");
 }
 
+struct killall_fence_ctx
+{
+   struct pcb_t *killer;
+   atomic_int *killall_done;
+};
+
+static void *killall_caller_thread(void *arg)
+{
+   struct killall_fence_ctx *ctx = (struct killall_fence_ctx *)arg;
+   assert(libsyscall(ctx->killer, 101, 0, 0, 0) == 0);
+   atomic_store(ctx->killall_done, 1);
+   return NULL;
+}
+
+static void test_killall_fences_inflight_dma(void)
+{
+   struct memphy_struct mram, mswp;
+   assert(init_memphy(&mram, 8 * PAGING64_PAGESZ, 1) == 0);
+   assert(init_memphy(&mswp, 4 * PAGING64_PAGESZ, 1) == 0);
+
+   struct mm_struct krnl_mm;
+   assert(init_mm(&krnl_mm, NULL) == 0);
+
+   struct krnl_t krnl = {0};
+   krnl.mm = &krnl_mm;
+   krnl.mram = &mram;
+   krnl.active_mswp = &mswp;
+   krnl.dma_wait_fn = dma_wait_proc;
+
+   init_scheduler();
+   dma_reset_state();
+   sysbus_bind_os_ram((uint8_t *)mram.storage, (size_t)mram.maxsz,
+                      &mram, test_bus_read_byte, test_bus_write_byte);
+   libmem_register_dma_ops(dma_async_enqueue, dma_wait_proc);
+
+   pthread_t coproc;
+   assert(pthread_create(&coproc, NULL, coproc_thread_fn, NULL) == 0);
+
+   struct code_seg_t code1 = {.text = NULL, .size = 5};
+   struct code_seg_t code2 = {.text = NULL, .size = 5};
+   struct pcb_t p1 = {0}, p2 = {0};
+   struct mm_struct mm1, mm2;
+   assert(init_mm(&mm1, &p1) == 0);
+   assert(init_mm(&mm2, &p2) == 0);
+
+   p1.pid = 1; p1.prio = 0; snprintf(p1.path, sizeof(p1.path), "input/proc/sc2"); p1.code = &code1; p1.mm = &mm1; p1.krnl = &krnl;
+   p2.pid = 2; p2.prio = 1; snprintf(p2.path, sizeof(p2.path), "input/proc/P0");  p2.code = &code2; p2.mm = &mm2; p2.krnl = &krnl;
+
+   assert(add_proc(&p1) == SCHED_ADD_OK);
+   assert(add_proc(&p2) == SCHED_ADD_OK);
+   assert(get_proc() == &p1);
+   assert(get_proc() == &p2);
+
+   /* Prepare "P0\xff" in p1 region 0 */
+   assert(liballoc(&p1, 64, 0) == 0);
+   assert(libwrite(&p1, 'P', 0, 0) == 0);
+   assert(libwrite(&p1, '0', 0, 1) == 0);
+   assert(libwrite(&p1, (BYTE)-1, 0, 2) == 0);
+
+   /* Allocate p2 user source & kernel dst so we can verify DMA completed before p2's frame was zeroed */
+   assert(liballoc(&p2, 64, 0) == 0);
+   assert(libkmem_malloc(&p2, 64, 1) == 0);
+   assert(libwrite(&p2, 0x5A, 0, 3) == 0);
+   addr_t kpgn = mm2.symrgtbl[1].rg_start >> PAGING64_ADDR_PT_SHIFT;
+
+   pthread_mutex_lock(&g_rtl_gate_lock);
+   g_rtl_hold_gate = 1;
+   pthread_mutex_unlock(&g_rtl_gate_lock);
+
+   assert(libmem_dma_memcpy(&p2, 0, 1, 0, 8) == 0);
+   assert(put_proc(&p2) == 1); /* p2 is now queued in mlq_ready_queue[1] while its DMA is active */
+
+   pthread_mutex_lock(&g_rtl_gate_lock);
+   while (!g_rtl_inside_xfer)
+      pthread_cond_wait(&g_rtl_entered_cond, &g_rtl_gate_lock);
+   pthread_mutex_unlock(&g_rtl_gate_lock);
+
+   atomic_int killall_done = 0;
+   struct killall_fence_ctx kctx = {.killer = &p1, .killall_done = &killall_done};
+   pthread_t killer_th;
+   assert(pthread_create(&killer_th, NULL, killall_caller_thread, &kctx) == 0);
+   assert(atomic_load(&killall_done) == 0); /* Blocked waiting on p2's in-flight DMA */
+
+   pthread_mutex_lock(&g_rtl_gate_lock);
+   g_rtl_hold_gate = 0;
+   pthread_cond_broadcast(&g_rtl_gate_cond);
+   pthread_mutex_unlock(&g_rtl_gate_lock);
+
+   assert(pthread_join(killer_th, NULL) == 0);
+   assert(atomic_load(&killall_done) == 1);
+
+   /* Verify RTL DMA read 0x5A from p2's user frame BEFORE sys_killall zeroed/reclaimed it */
+   addr_t kfpn = PAGING_FPN(pte_get_entry(&krnl_mm, kpgn, &p2));
+   BYTE copied_byte = 0;
+   assert(MEMPHY_read(&mram, kfpn * PAGING64_PAGESZ + 3, &copied_byte) == 0 && copied_byte == 0x5A);
+   assert(MEMPHY_free_frame_zeroed(&mram, kfpn, PAGING64_PAGESZ) == 0);
+
+   dma_request_shutdown();
+   assert(pthread_join(coproc, NULL) == 0);
+
+   remove_proc_from_running_list(&p1);
+   assert(free_pcb_memph(&p1) == 0);
+   assert(count_free_frames(&mram) == 8);
+
+   libmem_register_dma_ops(NULL, NULL);
+   sysbus_unbind_os_ram();
+   destroy_mm(&krnl_mm);
+   finish_scheduler();
+   cleanup_memphy(&mram);
+   cleanup_memphy(&mswp);
+   printf("[PASS] test_killall_fences_inflight_dma\n");
+}
+
 int main(void)
 {
    test_sysbus_unaligned_bursts_and_edge_safety();
    test_cross_space_multipage_and_swapped_dma();
    test_true_asynchronous_execution_and_fence();
    test_multicpu_concurrent_dma_and_mmu_stress();
+   test_killall_fences_inflight_dma();
    printf("PASS: Member 5 RTL DMA bus addressing, unaligned bursts, async fences, and 4-CPU stress\n");
    return 0;
 }

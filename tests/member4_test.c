@@ -369,12 +369,62 @@ static void test_multithreaded_libmem_concurrency(void)
    printf("[PASS] test_multithreaded_libmem_concurrency\n");
 }
 
+static void test_custom_kernel_base_addr(void)
+{
+   struct memphy_struct mram, mswp;
+   assert(init_memphy(&mram, 4 * PAGING64_PAGESZ, 1) == 0);
+   assert(init_memphy(&mswp, 4 * PAGING64_PAGESZ, 1) == 0);
+
+   struct mm_struct krnl_mm;
+   assert(init_mm(&krnl_mm, NULL) == 0);
+
+   struct krnl_t krnl = {0};
+   krnl.mm = &krnl_mm;
+   krnl.mram = &mram;
+   krnl.active_mswp = &mswp;
+   init_scheduler();
+
+   struct pcb_t p1 = {0};
+   struct mm_struct mm1;
+   assert(init_mm(&mm1, &p1) == 0);
+   p1.pid = 1;
+   p1.prio = 0;
+   p1.mm = &mm1;
+   p1.krnl = &krnl;
+   assert(add_proc(&p1) == SCHED_ADD_OK);
+   assert(get_proc() == &p1);
+
+   /* Reject lower-half or unaligned kernel_base_addr */
+   krnl.kernel_base_addr = 0x1000ULL;
+   assert(libkmem_malloc(&p1, 128, 0) == -1);
+   krnl.kernel_base_addr = UINT64_C(0xff11000000000001);
+   assert(libkmem_malloc(&p1, 128, 0) == -1);
+
+   /* Accept valid upper-canonical aligned KERNEL_BASE_ADDR (PDF p. 21 & p. 29) */
+   krnl.kernel_base_addr = UINT64_C(0xff11000000000000);
+   assert(libkmem_malloc(&p1, 200, 0) == 0);
+   assert(mm1.symrgtbl[0].rg_start == UINT64_C(0xff11000000000000));
+   assert(mm1.symrgtbl[0].rg_end == UINT64_C(0xff11000000000000) + 200);
+   assert(libfree(&p1, 0) == 0);
+
+   remove_proc_from_running_list(&p1);
+   assert(free_pcb_memph(&p1) == 0);
+   assert(count_free_frames(&mram) == 4);
+
+   destroy_mm(&krnl_mm);
+   finish_scheduler();
+   cleanup_memphy(&mram);
+   cleanup_memphy(&mswp);
+   printf("[PASS] test_custom_kernel_base_addr\n");
+}
+
 int main(void)
 {
    test_user_alloc_free_and_multipage_io();
    test_fifo_page_replacement_via_syscall17();
    test_kmalloc_contiguity_isolation_and_m2s_flow();
    test_multithreaded_libmem_concurrency();
+   test_custom_kernel_base_addr();
    printf("PASS: Member 4 user/kernel memory, SYSCALL-17 swap, contiguous kmalloc, isolation, and concurrency\n");
    return 0;
 }

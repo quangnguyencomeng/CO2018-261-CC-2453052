@@ -45,6 +45,11 @@ static int read_instruction(
 	uint32_t destination)
 { // Index of destination register
 
+	if (source >= 10 || destination >= 10)
+	{
+		return 1;
+	}
+
 	BYTE data;
 	if (read_mem(proc->regs[source] + offset, proc, &data))
 	{
@@ -64,6 +69,10 @@ static int write_instruction(
 	uint32_t offset)
 { // Destination address =
 	// [destination] + [offset]
+	if (destination >= 10)
+	{
+		return 1;
+	}
 	return write_mem(proc->regs[destination] + offset, proc, data);
 }
 
@@ -113,9 +122,16 @@ switch (ins.opcode)
 		break;
 	case READ:
 #ifdef MM_PAGING
-		stat = libread(proc, ins.arg_0, ins.arg_1, (uint32_t*) &ins.arg_2);
+		{
+			uint32_t data = 0;
+			stat = libread(proc, (uint32_t)ins.arg_0, ins.arg_1, &data);
+			if (stat == 0 && ins.arg_2 < 10)
+			{
+				proc->regs[ins.arg_2] = (addr_t)data;
+			}
+		}
 #else
-		stat = read_instruction(proc, ins.arg_0, ins.arg_1, ins.arg_2);
+		stat = read_instruction(proc, (uint32_t)ins.arg_0, (uint32_t)ins.arg_1, (uint32_t)ins.arg_2);
 #endif
 		break;
 	case WRITE:

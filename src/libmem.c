@@ -606,7 +606,12 @@ addr_t __kmalloc(struct pcb_t *caller, int vmaid, int rgid, addr_t size, addr_t 
     goto out;
 
   addr_t pte_frames = PAGING_FPN((addr_t)-1) + 1;
-  addr_t kernel_start = (addr_t)0 - BIT_ULL(PAGING64_CPU_BUS_WIDTH - 1);
+  addr_t default_kbase = (addr_t)0 - BIT_ULL(PAGING64_CPU_BUS_WIDTH - 1);
+  addr_t kernel_start = caller->krnl->kernel_base_addr != 0
+                            ? caller->krnl->kernel_base_addr
+                            : default_kbase;
+  if (kernel_start < default_kbase || kernel_start % PAGING64_PAGESZ != 0)
+    goto out;
   addr_t start = vma->sbrk == 0 ? kernel_start : vma->sbrk;
   addr_t span = PAGING64_PAGE_ALIGNSZ(size);
   if (span < size || start < kernel_start || start % PAGING64_PAGESZ != 0 ||
@@ -720,13 +725,37 @@ int libmem_dma_memcpy(struct pcb_t *caller, uint32_t src, uint32_t dst, uint32_t
     /*
      * If an earlier chunk of this transfer is already in flight and the next
      * chunk needs a page fault (which might evict a resident frame), drain the
-     * in-flight chunk before calling pg_getpage().
+     * in-flight chunk outside mmvm_lock (preserving g_dma_lock -> mmvm_lock)
+     * and re-validate regions before calling pg_getpage().
      */
     if (copied > 0 &&
         (!PAGING_PAGE_PRESENT(pte_get_entry(src_mm, src_pgn, caller)) ||
          !PAGING_PAGE_PRESENT(pte_get_entry(dst_mm, dst_pgn, caller))))
     {
+      pthread_mutex_unlock(&mmvm_lock);
       dma_fence_proc(caller);
+      pthread_mutex_lock(&mmvm_lock);
+
+      src_rg = get_symrg_byid(caller->mm, (int)src);
+      dst_rg = get_symrg_byid(caller->mm, (int)dst);
+      if (src_rg == NULL || dst_rg == NULL ||
+          (src_rg->mode_bit != 0 && src_rg->mode_bit != 1) ||
+          (dst_rg->mode_bit != 0 && dst_rg->mode_bit != 1) ||
+          !region_fits(src_rg, src_rg->mode_bit, (addr_t)offset, (addr_t)size) ||
+          !region_fits(dst_rg, dst_rg->mode_bit, (addr_t)offset, (addr_t)size))
+      {
+        ret = -1;
+        break;
+      }
+      src_mm = (src_rg->mode_bit == 1) ? caller->mm : caller->krnl->mm;
+      dst_mm = (dst_rg->mode_bit == 1) ? caller->mm : caller->krnl->mm;
+      if (src_mm == NULL || dst_mm == NULL ||
+          src_vaddr != src_rg->rg_start + (addr_t)offset + copied ||
+          dst_vaddr != dst_rg->rg_start + (addr_t)offset + copied)
+      {
+        ret = -1;
+        break;
+      }
     }
 
     addr_t src_fpn = 0;

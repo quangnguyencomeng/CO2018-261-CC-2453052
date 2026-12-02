@@ -112,7 +112,7 @@ static void * cpu_routine(void * args) {
 		 	* ready queue */
 			proc = get_proc();
 			if (proc == NULL) {
-				if (done) {
+				if (done && queue_empty()) {
 					printf("\tCPU %d stopped\n", id);
 					break;
 				}
@@ -140,7 +140,7 @@ static void * cpu_routine(void * args) {
 		}
 		
 		/* Recheck process status after loading new process */
-		if (proc == NULL && done) {
+		if (proc == NULL && done && queue_empty()) {
 			/* No process to run, exit */
 			printf("\tCPU %d stopped\n", id);
 			break;
@@ -283,6 +283,33 @@ static void cleanup_memphy_device(struct memphy_struct *mp) {
 }
 #endif
 
+#ifdef MM_PAGING
+#ifndef MM_FIXED_MEMSZ
+static int parse_u64_line(FILE *file, uint64_t *vals, int max_vals) {
+	char line[256];
+	while (fgets(line, sizeof(line), file) != NULL) {
+		int count = 0;
+		char *p = line;
+		while (count < max_vals) {
+			while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+				p++;
+			if (*p == '\0')
+				break;
+			char *endp = NULL;
+			vals[count] = strtoull(p, &endp, 0);
+			if (endp == p)
+				break;
+			count++;
+			p = endp;
+		}
+		if (count > 0)
+			return count;
+	}
+	return 0;
+}
+#endif
+#endif
+
 static void read_config(const char * path) {
 	FILE * file;
 	if ((file = fopen(path, "r")) == NULL) {
@@ -305,20 +332,32 @@ static void read_config(const char * path) {
 	 * for legacy info 
          *  [time slice] [N = Number of CPU] [M = Number of Processes to be run]
          */
+        os.kernel_base_addr = 0;
         memramsz  =  0x10000000;
         memswpsz[0] = 0x1000000;
 	for(sit = 1; sit < PAGING_MAX_MMSWP; sit++)
 		memswpsz[sit] = 0;
 #else
-	/* Read input config of memory size: MEMRAM and upto 4 MEMSWP (mem swap)
-	 * Format: (size=0 result non-used memswap, must have RAM and at least 1 SWAP)
-	 *        MEM_RAM_SZ MEM_SWP0_SZ MEM_SWP1_SZ MEM_SWP2_SZ MEM_SWP3_SZ
-	*/
-	fscanf(file, FORMAT_ARG "\n", &memramsz);
+	/* Read optional [KERNEL_BASE_ADDR] and physical memory sizes:
+	 *   [KERNEL_BASE_ADDR]                      (optional, PDF Section 2.2.5)
+	 *   [RAM_SZ] [SWP_SZ_0] ... [SWP_SZ_3]
+	 */
+	uint64_t mem_vals[1 + PAGING_MAX_MMSWP] = {0};
+	int nvals = parse_u64_line(file, mem_vals, 1 + PAGING_MAX_MMSWP);
+	if (nvals == 1) {
+		os.kernel_base_addr = (addr_t)mem_vals[0];
+		nvals = parse_u64_line(file, mem_vals, 1 + PAGING_MAX_MMSWP);
+	} else {
+		os.kernel_base_addr = 0;
+	}
+	if (nvals < 1 + PAGING_MAX_MMSWP) {
+		fprintf(stderr, "Invalid memory configuration in %s\n", path);
+		fclose(file);
+		exit(1);
+	}
+	memramsz = (arg_t)mem_vals[0];
 	for(sit = 0; sit < PAGING_MAX_MMSWP; sit++)
-		fscanf(file, FORMAT_ARG, &(memswpsz[sit])); 
-
-       fscanf(file, "\n"); /* Final character */
+		memswpsz[sit] = (arg_t)mem_vals[sit + 1];
 #endif
 #endif
 
@@ -384,6 +423,7 @@ int main(int argc, char * argv[]) {
 	sysbus_bind_os_ram((uint8_t *)mram.storage,
 	                   mram.maxsz > 0 ? (size_t)mram.maxsz : 0,
 	                   &mram, os_bus_read_byte, os_bus_write_byte);
+	os.dma_wait_fn = dma_wait_proc;
 	libmem_register_dma_ops(dma_async_enqueue, dma_wait_proc);
 
         /* Create all MEM SWAP */ 
@@ -446,6 +486,7 @@ int main(int argc, char * argv[]) {
 	}
 
 #ifdef MM_PAGING
+	os.dma_wait_fn = NULL;
 	libmem_register_dma_ops(NULL, NULL);
 	sysbus_unbind_os_ram();
 	if (os.mm != NULL) {

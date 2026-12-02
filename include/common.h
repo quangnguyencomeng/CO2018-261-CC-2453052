@@ -137,6 +137,8 @@ struct krnl_t
 	struct memphy_struct *active_mswp;
 	uint32_t active_mswp_id;
 	struct kcache_pool_struct *kcpooltbl;
+	addr_t kernel_base_addr;
+	void (*dma_wait_fn)(uint32_t pid);
 	
 #ifdef MM64
 	addr_t *krnl_pgd;
